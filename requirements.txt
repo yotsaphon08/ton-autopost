@@ -1,0 +1,4 @@
+firebase-admin>=7,<8
+google-auth>=2.30,<3
+requests>=2.31,<3
+cryptography>=43

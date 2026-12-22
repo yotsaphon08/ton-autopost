@@ -1,0 +1,62 @@
+# ชีวิตต้น: YouTube and the Facebook Page get each clip uploaded early and published by the platform at 17:00 Thai time.
+# Instagram can't be scheduled, so the first run after 17:00 posts it. Nothing is posted twice.
+name: post
+on:
+  schedule:   # backup only: cron-job.org triggers this on time at 17:02, 18:02 and 21:02 Thai time
+    - cron: "50 10 * * *"   # 17:50 Thai time
+    - cron: "50 13 * * *"   # 20:50
+    - cron: "20 1 * * *"    # 08:20 - uploads the next days' YouTube/Facebook schedule early
+  workflow_dispatch:
+    inputs:
+      ep:
+        description: "Post this episode now (e.g. ep03). Empty = today's episode"
+        required: false
+      only:
+        description: "Only these platforms (youtube,instagram,facebook). Empty = all"
+        required: false
+      dry_run:
+        description: "Dry run (post nothing)"
+        type: boolean
+        default: false
+      test:
+        description: "Test one episode (needs ep): unlock it and let Instagram process it, publish nothing"
+        type: boolean
+        default: false
+concurrency:
+  group: post
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Secrets to files
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          INSTAGRAM_TOKEN_JSON: ${{ secrets.INSTAGRAM_TOKEN_JSON }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/s"
+          printf '%s' "$FIREBASE_KEY" > "$RUNNER_TEMP/s/firebase.json"
+          if [ -n "$YOUTUBE_TOKEN_JSON" ]; then printf '%s' "$YOUTUBE_TOKEN_JSON" > "$RUNNER_TEMP/s/yt.json"; fi
+          if [ -n "$INSTAGRAM_TOKEN_JSON" ]; then printf '%s' "$INSTAGRAM_TOKEN_JSON" > "$RUNNER_TEMP/s/ig.json"; fi
+      - name: Post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIREBASE_CREDENTIALS: ${{ runner.temp }}/s/firebase.json
+          YOUTUBE_TOKEN: ${{ runner.temp }}/s/yt.json
+          INSTAGRAM_TOKEN: ${{ runner.temp }}/s/ig.json
+          CLIP_KEY: ${{ secrets.CLIP_KEY }}
+          EP: ${{ inputs.ep }}
+          ONLY: ${{ inputs.only }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+          CMD: ${{ inputs.test && 'test' || 'post' }}
+        run: python autopost.py $CMD ${EP:+--ep "$EP"} ${ONLY:+--only "$ONLY"} $DRY

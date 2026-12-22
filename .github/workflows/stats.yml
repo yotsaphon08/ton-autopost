@@ -1,0 +1,39 @@
+# ชีวิตต้น: refreshes the dashboard numbers (Firestore ton_stats/youtube, /instagram, /facebook) every 3 hours.
+name: stats
+on:
+  schedule:
+    - cron: "47 */3 * * *"
+  workflow_dispatch:
+concurrency:
+  group: stats
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Secrets to files
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          INSTAGRAM_TOKEN_JSON: ${{ secrets.INSTAGRAM_TOKEN_JSON }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/s"
+          printf '%s' "$FIREBASE_KEY" > "$RUNNER_TEMP/s/firebase.json"
+          if [ -n "$YOUTUBE_TOKEN_JSON" ]; then printf '%s' "$YOUTUBE_TOKEN_JSON" > "$RUNNER_TEMP/s/yt.json"; fi
+          if [ -n "$INSTAGRAM_TOKEN_JSON" ]; then printf '%s' "$INSTAGRAM_TOKEN_JSON" > "$RUNNER_TEMP/s/ig.json"; fi
+      - name: Stats
+        env:
+          FIREBASE_CREDENTIALS: ${{ runner.temp }}/s/firebase.json
+          YOUTUBE_TOKEN: ${{ runner.temp }}/s/yt.json
+          INSTAGRAM_TOKEN: ${{ runner.temp }}/s/ig.json
+          CLIP_KEY: ${{ secrets.CLIP_KEY }}
+        run: python autopost.py stats
