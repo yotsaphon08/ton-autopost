@@ -2,13 +2,13 @@
 Adapted from the Pip & Waddle autopost; its Firestore data lives in ton_posts / ton_stats so nothing is shared.
 
     python autopost.py stats                         # refresh ton_stats/youtube, /instagram, /facebook in Firestore
-    python autopost.py post                          # post today's episode if it's 17:00 or later in Thailand
+    python autopost.py post                          # post today's episode if its time has come (17:00 or 18:00 in Thailand)
     python autopost.py post --ep ep10 --dry-run      # show what would be posted, post nothing
     python autopost.py post --ep ep10 --only youtube # post one platform of one episode now (manual run)
     python autopost.py test --ep ep10                # unlock a clip and let Instagram process it, publish nothing
 
 Files next to this one (written by push.py on the PC, encrypted because this repository is public):
-  queue.json.enc   one entry per episode: ep, day, date (Thai date it goes out), texts per platform, video asset name
+  queue.json.enc   one entry per episode: ep, day, date and hour (Thai time it goes out), texts per platform, video asset name
   refs.json.enc    what the stats tab needs to tell which post belongs to which episode
 
 Secrets arrive as files named by environment variables (GitHub Actions writes them from repository secrets):
@@ -43,7 +43,7 @@ from script_io import ScriptError
 
 HERE = Path(__file__).resolve().parent
 THAI = timezone(timedelta(hours=7))
-POST_HOUR = int(os.environ.get("POST_HOUR", "17"))  # Thai time
+POST_HOUR = int(os.environ.get("POST_HOUR", "17"))  # Thai time, for entries without their own "hour"
 PLATFORMS = ("youtube", "instagram", "facebook")
 REPO = os.environ.get("GITHUB_REPOSITORY", "yotsaphon08/ton-autopost")
 POSTS = "ton_posts"  # Firestore collection (the Pip & Waddle project uses "posts")
@@ -390,7 +390,7 @@ def download(asset: str, dest: Path) -> Path:
 
 
 def publish_time(q: dict) -> datetime:
-    return datetime.fromisoformat(q["date"]).replace(hour=POST_HOUR, tzinfo=THAI)
+    return datetime.fromisoformat(q["date"]).replace(hour=q.get("hour", POST_HOUR), tzinfo=THAI)
 
 
 def plan_status(db, q: dict, platform: str, value: str) -> None:
@@ -399,7 +399,7 @@ def plan_status(db, q: dict, platform: str, value: str) -> None:
 
 def action_for(platform: str, q: dict, now: datetime, manual: bool) -> str | None:
     """'now', 'schedule' or None. GitHub's timer can run hours late, so YouTube and Facebook are uploaded
-    ahead and published by the platform at 17:00; Instagram can't be scheduled and goes at the first run after."""
+    ahead and published by the platform on time; Instagram can't be scheduled and goes at the first run after."""
     if manual:
         return "now"
     at = publish_time(q)
@@ -411,7 +411,7 @@ def action_for(platform: str, q: dict, now: datetime, manual: bool) -> str | Non
 
 
 def move_changed(db, entries: list[dict], now: datetime, tok: dict | None) -> int:
-    """Move scheduled YouTube/Facebook posts whose date changed in the plan. Returns the number that failed."""
+    """Move scheduled YouTube/Facebook posts whose date or hour changed in the plan. Returns the number that failed."""
     failed = 0
     for q in entries:
         ref = db.collection(POSTS).document(q["ep"])
@@ -434,7 +434,7 @@ def move_changed(db, entries: list[dict], now: datetime, tok: dict | None) -> in
                 print(f"error: {q['ep']} {platform}: couldn't move it to {target:%d %b %H:%M}: {e}")
                 continue
             ref.set({platform: {**state, "publishAt": target.isoformat(), "movedAt": now_iso()}}, merge=True)
-            print(f"{q['ep']} {platform}: moved from {old:%d %b} to {target:%d %b %H:%M}")
+            print(f"{q['ep']} {platform}: moved from {old.astimezone(THAI):%d %b %H:%M} to {target:%d %b %H:%M}")
     return failed
 
 

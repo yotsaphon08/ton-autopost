@@ -1,5 +1,5 @@
-# ชีวิตต้น: YouTube and the Facebook Page get each clip uploaded early and published by the platform at 17:00 Thai time.
-# Instagram can't be scheduled, so the first run after 17:00 posts it. Nothing is posted twice.
+# ชีวิตต้น: YouTube and the Facebook Page get each clip uploaded early and published by the platform at 17:00 or 18:00 Thai time.
+# Instagram can't be scheduled, so the first run after that time posts it. Nothing is posted twice.
 name: post
 on:
   schedule:   # backup only: cron-job.org triggers this on time at 17:02, 18:02 and 21:02 Thai time
