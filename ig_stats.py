@@ -32,7 +32,7 @@ MEDIA_FIELDS = [
     "id,caption,media_type,permalink,thumbnail_url,timestamp,like_count,comments_count",
     "id,media_type,permalink,timestamp",
 ]
-REEL_METRICS = ["views", "reach", "likes", "comments", "saved", "shares", "total_interactions", "ig_reels_avg_watch_time"]
+REEL_METRICS = ["views", "reach", "likes", "comments", "saved", "shares", "reposts", "total_interactions", "ig_reels_avg_watch_time"]
 # Only exist for reels shared to the linked Facebook Page; Meta refuses them for the rest, so they're asked separately.
 FACEBOOK_METRICS = ["facebook_views", "crossposted_views"]
 DAILY_DAYS = 28
@@ -371,6 +371,7 @@ def build_stats(account: dict, reels: list[dict], insights: dict[str, dict], dai
             "comments": _int(ins.get("comments")) if ins.get("comments") is not None else _int(r.get("comments_count")),
             "saves": _int(ins.get("saved")),
             "shares": _int(ins.get("shares")),
+            "reposts": _int(ins.get("reposts")),
             "avgWatchSec": avg_watch_seconds(ins.get("ig_reels_avg_watch_time")),
             "fbViews": _int(ins.get("facebook_views")),
         })
