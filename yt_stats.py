@@ -33,6 +33,8 @@ DAILY_DAYS = 28
 # Tried in order: if YouTube rejects a metric combination (HTTP 400), the next, smaller set is used.
 VIDEO_METRICS = [
     ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "averageViewPercentage",
+     "likes", "shares", "subscribersGained", "videosAddedToPlaylists"],   # the last one is the Save button
+    ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "averageViewPercentage",
      "likes", "shares", "subscribersGained"],
     ["views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration", "likes", "shares", "subscribersGained"],
     ["views", "estimatedMinutesWatched", "averageViewDuration", "subscribersGained"],
@@ -415,6 +417,7 @@ def build_stats(channel: dict, videos: list[dict], analytics: dict[str, dict], d
             "avgViewSec": _num(a.get("averageViewDuration")),
             "avgViewPct": _num(a.get("averageViewPercentage")),
             "shares": _int(a.get("shares")),
+            "saves": _int(a.get("videosAddedToPlaylists")),
             "subsGained": _int(a.get("subscribersGained")),
         })
     rows.sort(key=lambda r: r.get("publishAt") or r.get("publishedAt") or "", reverse=True)
