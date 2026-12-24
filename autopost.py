@@ -345,6 +345,55 @@ def _youtube_cover(vid: str, cover: Path, tok: dict | None) -> None:
         data=cover.read_bytes(), headers={"Content-Type": "image/jpeg"}, timeout=60), "YouTube cover")
 
 
+FB_STATUS_MISSES = 12   # about 2 minutes
+
+
+def find_facebook(tok: dict, title: str) -> dict | None:
+    """The clip with this title if it's already on the Page: {id, url, at}, at = its scheduled time or None if public."""
+    import requests
+
+    def pages(edge: str, fields: str):
+        url, params = f"{GRAPH}/{tok['page_id']}/{edge}", {"fields": fields, "limit": 50,
+                                                           "access_token": tok["access_token"]}
+        for _ in range(4):
+            d = _check(requests.get(url, params=params, timeout=30), f"Facebook {edge} list")
+            yield from d.get("data") or []
+            after = ((d.get("paging") or {}).get("cursors") or {}).get("after")
+            if not after or not (d.get("paging") or {}).get("next"):
+                return
+            params = {**params, "after": after}
+
+    flat = lambda x: " ".join((x or "").split())
+    link = lambda vid: f"https://www.facebook.com/{tok['page_id']}/videos/{vid}"
+    want = flat(title)
+    for v in pages("videos", "id,title"):
+        if flat(v.get("title")) == want:
+            return {"id": v["id"], "url": link(v["id"]), "at": None}
+    for v in pages("scheduled_posts", "message,scheduled_publish_time,attachments{target{id}}"):
+        if (flat(v.get("message")) + " ").startswith(want + " "):
+            vid = (((v.get("attachments") or {}).get("data") or [{}])[0].get("target") or {}).get("id")
+            if not vid:
+                raise PostError("it's already scheduled on the Page, but Facebook didn't say which video it is")
+            return {"id": vid, "url": link(vid),
+                    "at": datetime.fromtimestamp(int(v["scheduled_publish_time"]), timezone.utc)}
+    return None
+
+
+def post_facebook_once(q: dict, tok: dict, when: datetime | None) -> dict:
+    """post_facebook, unless an earlier run already uploaded this clip but couldn't record it."""
+    texts = q["texts"].get("facebook") or q["texts"]["reels"]
+    there = find_facebook(tok, texts["title"]) if texts.get("title") else None
+    if not there:
+        return post_facebook(download(q["asset"], HERE / "_videos"), texts, tok, when)
+    at = there.pop("at")
+    if at and not when:
+        raise PostError(f"already scheduled on the Page for {at.astimezone(THAI):%d %b %H:%M}: not posted again")
+    if at and at != when:
+        move_facebook(there["id"], when, tok)
+    print("  already on the Page, not uploaded again")
+    return there
+
+
 def post_facebook(video: Path, texts: dict, tok: dict, when: datetime | None = None) -> dict:
     """Upload to the Page as a video (the Reels API only takes up to 90 s; these clips are about 2 minutes).
     With `when`, Facebook keeps it unpublished and publishes it at that time."""
@@ -363,9 +412,21 @@ def post_facebook(video: Path, texts: dict, tok: dict, when: datetime | None = N
                                    files={"source": (video.name, f, "video/mp4")}, timeout=900), "Facebook upload")
     vid = res["id"]
 
+    misses = 0
+
     def status():
-        d = _check(requests.get(f"{GRAPH}/{vid}", params={"fields": "status", "access_token": at}, timeout=30),
-                   "Facebook status")
+        # right after an upload Facebook now and then answers "does not exist" for a clip that is there (EP.23,
+        # 2026-12-24), so only several misses in a row count as a failure
+        nonlocal misses
+        try:
+            d = _check(requests.get(f"{GRAPH}/{vid}", params={"fields": "status", "access_token": at}, timeout=30),
+                       "Facebook status")
+        except (PostError, requests.RequestException) as e:
+            misses += 1
+            if misses >= FB_STATUS_MISSES:
+                raise e if isinstance(e, PostError) else PostError(f"Facebook status: {type(e).__name__}") from None
+            return False, {}
+        misses = 0
         st = d.get("status") or {}
         if st.get("video_status") == "error":
             raise PostError(f"Facebook couldn't process the video: {st}")
@@ -488,7 +549,7 @@ def cmd_post(ep: str | None, only: list[str], dry_run: bool) -> int:
             elif platform == "instagram":
                 res = post_instagram(q, tok)
             else:
-                res = post_facebook(download(q["asset"], HERE / "_videos"), q["texts"].get("facebook") or q["texts"]["reels"], tok, when)
+                res = post_facebook_once(q, tok, when)
         except (ScriptError, subprocess.CalledProcessError, OSError, KeyError) as e:
             failed += 1
             ref.set({platform: {"state": "failed", "error": str(e)[:500], "at": now_iso()}}, merge=True)
