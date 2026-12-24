@@ -1,7 +1,7 @@
 """Facebook Page Reels stats for the dashboard (Firestore stats/facebook).
 
 Uses the Page token saved by connect-instagram.bat (the same one that posts the reels). Views, likes and
-comments are fields on each reel, so no insights permission is needed; reach and watch time would need
+comments are fields on each reel and shares are a field on its post, so no insights permission is needed; reach and watch time would need
 read_insights, which the token doesn't have.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import ig_stats
 from ig_stats import ApiError, Getter, InstagramError, InstagramAuthError, http_getter, load_token, now_iso
 from yt_stats import episode_refs, local_day, match_items
 
-REEL_FIELDS = ("id,description,created_time,permalink_url,picture,published,views,"
+REEL_FIELDS = ("id,post_id,description,created_time,permalink_url,picture,published,views,"
                "likes.summary(true).limit(0),comments.summary(true).limit(0)")
 
 
@@ -67,6 +67,26 @@ def fetch_reels(get: Getter, page: str, limit: int = 200) -> list[dict]:
     return items[:limit]
 
 
+def fetch_shares(get: Getter, page: str, limit: int = 400) -> dict[str, int]:
+    """Shares per post, keyed by the post id without the page part. Facebook leaves the field out when there are none.
+    Extra numbers only: if Facebook refuses, the rest of the stats still go through (shares then show as unknown)."""
+    out: dict[str, int] = {}
+    try:
+        data = get(f"{page}/published_posts", {"fields": "id,shares", "limit": 100})
+        while True:
+            for p in data.get("data") or []:
+                out[str(p["id"]).split("_")[-1]] = _int((p.get("shares") or {}).get("count")) or 0
+            nxt = (data.get("paging") or {}).get("next")
+            if not nxt or len(out) >= limit:
+                break
+            data = get(nxt, {})
+    except InstagramAuthError:
+        raise
+    except (InstagramError, ApiError) as e:
+        print(f"Facebook shares: {e}")
+    return out
+
+
 def match_page_reels(reels: list[dict], episodes: list[dict]) -> dict[str, str]:
     """A reel this system posted (its id), the caption we suggested, the title, then the plan date."""
     def same(expected: str, got: str) -> bool:
@@ -78,7 +98,8 @@ def match_page_reels(reels: list[dict], episodes: list[dict]) -> dict[str, str]:
                        date_of=lambda r: local_day(r.get("created_time")))
 
 
-def build_stats(page: dict, reels: list[dict], matches: dict[str, str], *, now: str) -> dict:
+def build_stats(page: dict, reels: list[dict], matches: dict[str, str], *, now: str,
+                shares: dict[str, int] | None = None) -> dict:
     rows = []
     for r in reels:
         text = (r.get("description") or "").strip()
@@ -94,6 +115,7 @@ def build_stats(page: dict, reels: list[dict], matches: dict[str, str], *, now: 
             "views": _int(r.get("views")),
             "likes": _total(r.get("likes")),
             "comments": _total(r.get("comments")),
+            "shares": (shares or {}).get(str(r.get("post_id") or "").split("_")[-1]),
         })
     rows.sort(key=lambda x: x.get("publishedAt") or "", reverse=True)
     views = [x["views"] for x in rows if x.get("views") is not None]
@@ -121,7 +143,8 @@ def refresh(db, episodes_root, *, get: Getter | None = None, page: str | None = 
         info = fetch_page(get, page)
         reels = fetch_reels(get, page)
         episodes = refs if refs is not None else episode_refs(episodes_root)
-        doc = build_stats(info, reels, match_page_reels(reels, episodes), now=now_iso())
+        doc = build_stats(info, reels, match_page_reels(reels, episodes), now=now_iso(),
+                          shares=fetch_shares(get, page))
         ref.set(doc)
         return doc
     except (InstagramError, ApiError) as e:
