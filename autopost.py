@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+import history
 import ig_stats
 import locker
 import page_stats
@@ -118,16 +119,23 @@ def cmd_stats() -> int:
     db = connect()
     refs = refs_with_posts(db)
     failed = ran = 0
+    docs: dict[str, dict] = {}
     for name, mod in (("YouTube", yt_stats), ("Instagram", ig_stats), ("Facebook", page_stats)):
         if not mod.is_set_up():
             print(f"{name}: not connected (skipped)")
             continue
         ran += 1
         try:
-            print(mod.summary(mod.refresh(db, None, refs=refs)))
+            docs[name.lower()] = doc = mod.refresh(db, None, refs=refs)
+            print(mod.summary(doc))
         except ScriptError as e:
             failed += 1
             print(f"error: {name}: {e}")
+    try:
+        print(f"Daily numbers saved for {history.record(db, docs)}")
+    except Exception as e:  # noqa: BLE001 - the totals above are already saved
+        failed += 1
+        print(f"error: daily numbers: {e}")
     return 1 if failed or not ran else 0
 
 
